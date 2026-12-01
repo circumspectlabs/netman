@@ -8,9 +8,6 @@ case "$1" in
   bash)
     exec bash
     ;;
-  zsh)
-    exec zsh
-    ;;
 esac
 
 if [ -d "${ENTRYPOINTD}" ]; then

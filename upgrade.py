@@ -3,11 +3,27 @@ import os
 import glob
 import re
 import logging
+from typing import Any, Optional
+import datetime
 import requests
 import json
 from copy import deepcopy
 
 __apps = {
+    'alpine': {
+        'type': 'alpine',
+        'rules': [
+            {   # not everyone has adopted it yet
+                'match': r'^3[.]25$',
+                'action': 'drop',
+                'until': '2026-12-31',
+            },
+            {
+                'match': r'^3[.][0-9]+$',
+                'action': 'keep',
+            },
+        ]
+    },
     'sops': {
         'type': 'github',
         'github': 'getsops/sops'
@@ -40,6 +56,10 @@ __apps = {
         'type': 'github',
         'github': 'XTLS/Xray-core',
     },
+    'gost': {
+        'type': 'github',
+        'github': 'go-gost/gost',
+    },
     'go': {
         'type': 'go',
     },
@@ -48,6 +68,97 @@ __apps = {
 __dockerfiles = sorted(
     glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), '*Dockerfile*'))
 )
+
+
+def __filter_by_match(versions: list[str], match: str) -> list[str]:
+    pattern = re.compile(match)
+    return [v for v in versions if pattern.match(v)]
+
+
+def __filter_by_match_extract(versions: list[str], match_extract: str) -> list[str]:
+    pattern = re.compile(match_extract)
+
+    regroup = []
+    for v in versions:
+        match = pattern.match(v)
+        if match:
+            regroup.append(match.group(1))
+    return regroup
+
+
+def __filter_strip(versions: list[str]) -> list[str]:
+    return [v.strip(' v') for v in versions]
+
+
+def __filter_by_rules(versions: list[str], rules: list[dict]) -> list[str]:
+    today = datetime.date.today().isoformat()
+
+    def rule_active(rule: dict) -> bool:
+        since = rule.get('since')
+        until = rule.get('until')
+        if since and today < since:
+            return False
+        if until and today >= until:
+            return False
+        return True
+
+    keep_patterns = [re.compile(r['match']) for r in rules if r['action'] == 'keep' and rule_active(r)]  # type: ignore
+    drop_patterns = [re.compile(r['match']) for r in rules if r['action'] == 'drop' and rule_active(r)]  # type: ignore
+
+    def allowed(version: str) -> bool:
+        if any(p.match(version) for p in drop_patterns):
+            return False
+        if any(p.match(version) for p in keep_patterns):
+            return True
+        return False  # no keep rule matched: drop by default
+
+    versions = [v for v in versions if allowed(v)]
+
+    return versions
+
+
+def version_alpine(**kvargs: dict[str, Any]) -> Optional[str]:
+    response = requests.get(
+        url=f'https://dl-cdn.alpinelinux.org/alpine/',
+        allow_redirects=True,
+    )
+    response.raise_for_status()
+    html = response.text
+
+    links = re.findall(r'<a href="([^"]+)">([^<]+)</a>', html)
+    links = [(href, text) for href, text in links if href == text]
+
+    pattern = re.compile(r'^v?[0-9._-]+[a-zA-Z0-9._-]*$')
+
+    versions = []
+    for href, _ in links:
+        name = href.strip(' /')
+        if pattern.match(name):
+            versions.append(name)
+
+    if 'match' in kvargs:
+        versions = __filter_by_match(versions, kvargs['match'])  # type: ignore
+
+    if len(versions) == 0:
+        return None
+
+    if 'match_extract' in kvargs:
+        versions = __filter_by_match_extract(versions, kvargs['match_extract'])  # type: ignore
+    else:
+        versions = __filter_strip(versions)  # type: ignore
+
+    rules: list = kvargs.get('rules', [])  # type: ignore
+    if rules:
+        versions = __filter_by_rules(versions, rules)
+
+    if len(versions) == 0:
+        return None
+
+    def key(v):
+        nums = re.findall(r'\d+', v)
+        return tuple(map(int, nums))
+
+    return max(versions, key=key)
 
 
 def version_github(github: str) -> str:

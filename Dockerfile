@@ -4,8 +4,10 @@ FROM alpine:${ALPINE_VERSION} AS go-binaries
 
 # Trick: export TARGETOS=linux
 ARG TARGETOS # linux
-# Trick: export TARGETARCH=$(dpkg --print-architecture)
-ARG TARGETARCH # amd64 || arm64
+# Trick: export TARGETARCH=$(apk --print-arch | sed 's/x86_64/amd64/; s/aarch64/arm64/; s/^x86$/386/; s/^armv6$/arm\/v6/; s/^armv7$/arm\/v7/')
+ARG TARGETARCH # amd64 || arm64 || arm/v6 || arm/v7 || 386 || ppc64le || riscv64 || s390x
+# Trick: export TARGETVARIANT=$(apk --print-arch | sed 's/armv7/v7/; s/armhf/v6/')
+ARG TARGETVARIANT # "" || v6 || v7
 
 # Trick: alias ARG=export
 ARG GO_VERSION=1.27.4
@@ -17,19 +19,36 @@ ARG CHISEL_VERSION=1.12.0
 ARG PANGOLIN_VERSION=0.23.0
 ARG TINI_VERSION=0.19.0
 ARG XRAY_VERSION=26.11.9
+ARG GOST_VERSION=3.3.3
 
 # Fully static binaries: no cgo, no C toolchain, no libc dependency
 ENV CGO_ENABLED=0
 
-RUN apk add --no-cache      \
-        binutils            \
-        ca-certificates     \
-        curl                \
-        git                 \
-        upx
+RUN apk add --no-cache                          \
+        binutils                                \
+        ca-certificates                         \
+        curl                                    \
+        gcc                                     \
+        git                                     \
+        musl-dev                             && \
+    ( if apk add --no-cache upx 2>/dev/null; then \
+        printf '%s\n' '#!/bin/sh'               \
+            'upx --no-color -4 "$@" || echo "pack: upx failed for $*, keeping the binary as is" >&2' \
+            > /usr/local/bin/pack;              \
+    else                                        \
+        printf '%s\n' '#!/bin/sh'               \
+            '# no upx on this platform, keep the binary as is' \
+            'exit 0'                            \
+            > /usr/local/bin/pack;              \
+    fi )                                     && \
+    chmod +x /usr/local/bin/pack
 
 # Golang
-RUN curl -L https://go.dev/dl/go${GO_VERSION}.${TARGETOS}-${TARGETARCH}.tar.gz \
+RUN case "${TARGETARCH%%/*}" in                 \
+        arm) goarch="armv6l" ;;                 \
+        *) goarch="${TARGETARCH%%/*}" ;;        \
+    esac                                     && \
+    curl -L https://go.dev/dl/go${GO_VERSION}.${TARGETOS}-${goarch}.tar.gz \
         | gzip -d                               \
         | tar -xC /usr/local/                && \
     for item in $(ls -1A /usr/local/go/bin); do \
@@ -38,17 +57,29 @@ RUN curl -L https://go.dev/dl/go${GO_VERSION}.${TARGETOS}-${TARGETARCH}.tar.gz \
     done                                     && \
     go version
 
-# gotemplate
+# gotemplate (on 32-bit targets two in-place patches are applied: the
+# vendored multilogger v0.6.0 compares int(DisabledLevel) and extra_math.go
+# exposes math.MaxUint32 as an interface{} value, both overflow the 32-bit
+# int and do not compile; retyping keeps the semantics, 64-bit targets
+# build the pristine source)
 RUN cd /tmp                                  && \
     git clone --depth 1 --branch v${GOTEMPLATE_VERSION} https://github.com/coveooss/gotemplate && \
     cd gotemplate                            && \
-    go build -ldflags "-s -w" .              && \
+    case "${TARGETARCH}${TARGETVARIANT:+/${TARGETVARIANT}}" in \
+        386|arm|arm/*)                          \
+            go mod vendor                    && \
+            sed -i 's/levelNum == int(DisabledLevel)/logrus.Level(levelNum) == DisabledLevel/' \
+                vendor/github.com/coveooss/multilogger/level.go && \
+            sed -i 's/math\.MaxUint32,/uint(math.MaxUint32),/' \
+                template/extra_math.go ;;       \
+    esac                                     && \
+    go build -ldflags "-s -w -X 'main.version=${GOTEMPLATE_VERSION}'" . && \
     strip -g -S -d --strip-debug                \
         ./gotemplate                         && \
     chmod 755 ./gotemplate                   && \
     mv ./gotemplate                             \
         /usr/local/bin/gotemplate            && \
-    upx /usr/local/bin/gotemplate --no-color -4
+    pack /usr/local/bin/gotemplate
 
 # gitsync
 RUN cd /tmp                                  && \
@@ -60,7 +91,7 @@ RUN cd /tmp                                  && \
     chmod 0755 /usr/local/bin/git-sync       && \
     /usr/local/bin/git-sync --version        && \
     /usr/local/bin/git-sync --help           && \
-    upx /usr/local/bin/git-sync --no-color -4
+    pack /usr/local/bin/git-sync
 
 # gosu
 RUN cd /tmp                                  && \
@@ -72,38 +103,64 @@ RUN cd /tmp                                  && \
     chmod 0755 /usr/local/bin/gosu           && \
     /usr/local/bin/gosu --version            && \
     /usr/local/bin/gosu --help               && \
-    upx /usr/local/bin/gosu --no-color -4
+    pack /usr/local/bin/gosu
 
 # Sops
-RUN curl -L https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.${TARGETOS}.${TARGETARCH} \
-        -o /usr/local/bin/sops               && \
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch v${SOPS_VERSION} https://github.com/getsops/sops && \
+    cd sops                                  && \
+    go build -ldflags "-s -w" ./cmd/sops     && \
+    strip -g -S -d --strip-debug ./sops      && \
+    mv ./sops /usr/local/bin/sops            && \
     chmod +x /usr/local/bin/sops             && \
     sops --version                           && \
-    upx /usr/local/bin/sops --no-color -4
+    pack /usr/local/bin/sops
 
-        # chisel
-RUN curl -fL "https://github.com/jpillora/chisel/releases/download/v${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_${TARGETOS}_${TARGETARCH}.gz" \
-        | gzip -d                               \
-        > /usr/local/bin/chisel              && \
+# chisel
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch v${CHISEL_VERSION} https://github.com/jpillora/chisel && \
+    cd chisel                                && \
+    go build -ldflags "-s -w" -o chisel .    && \
+    strip -g -S -d --strip-debug ./chisel    && \
+    mv ./chisel /usr/local/bin/chisel        && \
     chmod +x /usr/local/bin/chisel           && \
-    upx /usr/local/bin/chisel --no-color -4
+    pack /usr/local/bin/chisel
 
 # pangolin
-RUN curl -fL "https://github.com/fosrl/cli/releases/download/${PANGOLIN_VERSION}/pangolin-cli_${TARGETOS}_${TARGETARCH}" \
-    -o /usr/local/bin/pangolin               && \
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch ${PANGOLIN_VERSION} https://github.com/fosrl/cli && \
+    cd cli                                   && \
+    go build -ldflags "-s -w" -o pangolin .  && \
+    strip -g -S -d --strip-debug ./pangolin  && \
+    mv ./pangolin /usr/local/bin/pangolin    && \
     chmod +x /usr/local/bin/pangolin         && \
-    upx /usr/local/bin/pangolin --no-color -4
+    pack /usr/local/bin/pangolin
 
-# tini
-RUN curl -fL "https://github.com/krallin/tini/releases/download/v${TINI_VERSION}/tini-static-${TARGETARCH}" \
-    -o /usr/local/bin/tini                   && \
+# tini (always compiled from source; musl declares basename() in libgen.h
+# only, the glibc string.h declaration that tini relies on is a GNU
+# extension, hence the -include flag)
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch v${TINI_VERSION} https://github.com/krallin/tini && \
+    cd tini                                  && \
+    printf '#define TINI_VERSION "%s"\n#define TINI_GIT ""\n' "${TINI_VERSION#v}" \
+        > src/tiniConfig.h                   && \
+    cc -include libgen.h -o tini src/tini.c  && \
+    strip -g -S -d --strip-debug ./tini      && \
+    mv ./tini /usr/local/bin/tini            && \
     chmod +x /usr/local/bin/tini             && \
-    upx /usr/local/bin/tini --no-color -4
+    pack /usr/local/bin/tini
 
 # xray client
-RUN case "${TARGETARCH}" in                     \
+RUN arch="${TARGETARCH}${TARGETVARIANT:+/${TARGETVARIANT}}" && \
+    case "${arch}" in                           \
         amd64) xrayarch="64" ;;                 \
         arm64) xrayarch="arm64-v8a" ;;          \
+        arm/v7) xrayarch="arm32-v7a" ;;         \
+        arm/v6) xrayarch="arm32-v6" ;;          \
+        386) xrayarch="32" ;;                   \
+        ppc64le) xrayarch="ppc64le" ;;          \
+        riscv64) xrayarch="riscv64" ;;          \
+        s390x) xrayarch="s390x" ;;              \
         *) echo "unsupported TARGETARCH: ${TARGETARCH}"; exit 1 ;; \
     esac                                     && \
     cd /tmp                                  && \
@@ -112,14 +169,27 @@ RUN case "${TARGETARCH}" in                     \
     unzip xray.zip                           && \
     chmod +x xray                            && \
     mv xray /usr/local/bin/xray              && \
-    upx /usr/local/bin/xray --no-color -4
+    pack /usr/local/bin/xray
+
+# gost
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch v${GOST_VERSION} https://github.com/go-gost/gost && \
+    cd gost                                  && \
+    go build -ldflags "-s -w -X main.version=${GOST_VERSION}" -o gost ./cmd/gost && \
+    strip -g -S -d --strip-debug ./gost      && \
+    mv ./gost /usr/local/bin/gost            && \
+    chmod +x /usr/local/bin/gost             && \
+    gost -V                                  && \
+    pack /usr/local/bin/gost
 
 FROM alpine:${ALPINE_VERSION}
 
 # Trick: export TARGETOS=linux
 ARG TARGETOS # linux
-# Trick: export TARGETARCH=$(dpkg --print-architecture)
-ARG TARGETARCH # amd64 || arm64
+# Trick: export TARGETARCH=$(apk --print-arch | sed 's/x86_64/amd64/; s/aarch64/arm64/; s/^x86$/386/; s/^armv6$/arm\/v6/; s/^armv7$/arm\/v7/')
+ARG TARGETARCH # amd64 || arm64 || arm/v6 || arm/v7 || 386 || ppc64le || riscv64 || s390x
+# Trick: export TARGETVARIANT=$(apk --print-arch | sed 's/armv7/v7/; s/armhf/v6/')
+ARG TARGETVARIANT # "" || v6 || v7
 
 RUN apk add --no-cache                          \
         bash                                    \
@@ -143,6 +213,7 @@ RUN apk add --no-cache                          \
         openssl                                 \
         patch                                   \
         procps                                  \
+        pv                                      \
         py3-pip                                 \
         python3                                 \
         socat                                   \
@@ -186,6 +257,7 @@ COPY --from=go-binaries /usr/local/bin/chisel /usr/local/bin/chisel
 COPY --link --from=go-binaries /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --link --from=go-binaries /usr/local/bin/tini /usr/local/bin/tini
 COPY --from=go-binaries /usr/local/bin/xray /usr/local/bin/xray
+COPY --from=go-binaries /usr/local/bin/gost /usr/local/bin/gost
 
 COPY --chown=root:root --chmod=644 ./docker/.bashrc /etc/skel/.bashrc
 COPY --link --chown=root:root --chmod=644 ./docker/.bashrc /root/.bashrc
