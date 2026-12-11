@@ -182,6 +182,63 @@ RUN cd /tmp                                  && \
     gost -V                                  && \
     pack /usr/local/bin/gost
 
+FROM alpine:${ALPINE_VERSION} AS rust-binaries
+
+# Trick: export TARGETOS=linux
+ARG TARGETOS # linux
+# Trick: export TARGETARCH=$(apk --print-arch | sed 's/x86_64/amd64/; s/aarch64/arm64/; s/^x86$/386/; s/^armv6$/arm\/v6/; s/^armv7$/arm\/v7/')
+ARG TARGETARCH # amd64 || arm64 || arm/v6 || arm/v7 || 386 || ppc64le || riscv64 || s390x
+# Trick: export TARGETVARIANT=$(apk --print-arch | sed 's/armv7/v7/; s/armhf/v6/')
+ARG TARGETVARIANT # "" || v6 || v7
+
+RUN apk add --no-cache                          \
+        bash                                    \
+        build-base                              \
+        cargo                                   \
+        clang22-dev                             \
+        clang22-extra-tools                     \
+        clang22-libs                            \
+        clang22-static                          \
+        cmake                                   \
+        git                                     \
+        make                                    \
+        rust                                    \
+        rustup                               && \
+    ( if apk add --no-cache upx 2>/dev/null; then \
+        printf '%s\n' '#!/bin/sh'               \
+            'upx --no-color -4 "$@" || echo "pack: upx failed for $*, keeping the binary as is" >&2' \
+            > /usr/local/bin/pack;              \
+    else                                        \
+        printf '%s\n' '#!/bin/sh'               \
+            '# no upx on this platform, keep the binary as is' \
+            'exit 0'                            \
+            > /usr/local/bin/pack;              \
+    fi )                                     && \
+    chmod +x /usr/local/bin/pack             && \
+    rustup-init -y
+
+ENV PATH=/root/.cargo/bin:$PATH
+ENV RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none"
+
+RUN rustup toolchain install nightly         && \
+    rustup component add rust-src               \
+        --toolchain nightly
+
+ARG WSTUNNEL_VERSION=11.1.0
+
+RUN cd /tmp                                  && \
+    git clone --depth 1 --branch v${WSTUNNEL_VERSION} https://github.com/erebe/wstunnel && \
+    cd wstunnel                              && \
+    cargo +nightly build --features=jemalloc    \
+        --profile=release --bins             && \
+    strip -g -S -d --strip-debug                \
+        ./target/release/wstunnel            && \
+    mv ./target/release/wstunnel                \
+        /usr/local/bin/wstunnel              && \
+    chmod +x /usr/local/bin/wstunnel         && \
+    wstunnel --help                          && \
+    pack /usr/local/bin/wstunnel
+
 FROM alpine:${ALPINE_VERSION}
 
 # Trick: export TARGETOS=linux
@@ -258,6 +315,7 @@ COPY --link --from=go-binaries /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --link --from=go-binaries /usr/local/bin/tini /usr/local/bin/tini
 COPY --from=go-binaries /usr/local/bin/xray /usr/local/bin/xray
 COPY --from=go-binaries /usr/local/bin/gost /usr/local/bin/gost
+COPY --from=rust-binaries /usr/local/bin/wstunnel /usr/local/bin/wstunnel
 
 COPY --chown=root:root --chmod=644 ./docker/.bashrc /etc/skel/.bashrc
 COPY --link --chown=root:root --chmod=644 ./docker/.bashrc /root/.bashrc

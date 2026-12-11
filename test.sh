@@ -41,6 +41,7 @@ check pangolin --help
 check tini --version
 check xray version
 check gost -V
+check wstunnel --help
 
 echo "--- toolbox ---"
 check jq --version

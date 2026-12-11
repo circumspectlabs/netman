@@ -60,6 +60,10 @@ __apps = {
         'type': 'github',
         'github': 'go-gost/gost',
     },
+    'wstunnel': {
+        'type': 'github',
+        'github': 'erebe/wstunnel'
+    },
     'go': {
         'type': 'go',
     },
