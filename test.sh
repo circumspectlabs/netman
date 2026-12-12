@@ -7,9 +7,9 @@ PLATFORMS=(
     "linux/arm/v6"
     "linux/arm/v7"
     "linux/386"
-    "linux/ppc64le"
-    "linux/riscv64"
-    "linux/s390x"
+    # "linux/ppc64le" # does not work with rust
+    # "linux/riscv64" # does not work with rust
+    # "linux/s390x" # does not work with rust
 )
 
 for platform in "${PLATFORMS[@]}"; do

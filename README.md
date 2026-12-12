@@ -28,14 +28,14 @@ architecture automatically.
 
 | Architecture | Platform | Typical boards | On-disk size | On-pull size |
 |---|---|---|---|---|
-| x86-64 | `linux/amd64` | desktops, servers, mini-PCs, some NASes | ~440 MB | ~145 MB |
-| ARM64 | `linux/arm64` | Raspberry Pi 4/5, most modern SBCs, macboobs | ~430 MB | ~140 MB |
-| ARM32v6 | `linux/arm/v6` | Raspberry Pi 1/Zero | ~415 MB | ~135 MB |
-| ARM32v7 | `linux/arm/v7` | Raspberry Pi 2/3, many IoT SoCs | ~390 MB | ~135 MB |
-| x86 | `linux/386` | ancient 32bit PCs | ~425 MB | ~140 MB |
-| PowerPC64 LE | `linux/ppc64le` | POWER servers | ~450 MB | ~140 MB |
-| RISC-V 64 | `linux/riscv64` | RISC-V SBCs | ~525 MB | ~140 MB |
-| IBM Z | `linux/s390x` | z/Architecture | ~580 MB | ~145 MB |
+| x86-64 | `linux/amd64` | desktops, servers, mini-PCs, some NASes | ~450 MB | ~155 MB |
+| ARM64 | `linux/arm64` | Raspberry Pi 4/5, most modern SBCs, macboobs | ~440 MB | ~140 MB |
+| ARM32v6 | `linux/arm/v6` | Raspberry Pi 1/Zero | ~425 MB | ~140 MB |
+| ARM32v7 | `linux/arm/v7` | Raspberry Pi 2/3, many IoT SoCs | ~400 MB | ~140 MB |
+| x86 | `linux/386` | ancient 32bit PCs | ~435 MB | ~150 MB |
+<!-- | PowerPC64 LE | `linux/ppc64le` | POWER servers | ~450 MB | ~140 MB | -->
+<!-- | RISC-V 64 | `linux/riscv64` | RISC-V SBCs | ~525 MB | ~140 MB | -->
+<!-- | IBM Z | `linux/s390x` | z/Architecture | ~580 MB | ~145 MB | -->
 
 Sizes are from local test builds of the current `master` and may drift slightly
 between releases.
@@ -83,7 +83,8 @@ configuration itself stays yours. Pick whichever way fits the board:
 
 | Utility | What it does | Docs |
 |---|---|---|
-| `chisel` | TCP/UDP tunnels over HTTP(S) between the board and a chisel server | [github.com/jpillora/chisel](https://github.com/jpillora/chisel) |
+| `chisel` | TCP/UDP tunnels over HTTP(S) between the board and a chisel server, with SSH encryption and authentication | [github.com/jpillora/chisel](https://github.com/jpillora/chisel) |
+| `wstunnel` | TCP/UDP tunnels over HTTP(S) between the board and a wstunnel server, lightweight | [github.com/erebe/wstunnel](https://github.com/erebe/wstunnel) |
 | `git-sync` | one-way periodic sync of a git repository into a local directory | [github.com/kubernetes/git-sync](https://github.com/kubernetes/git-sync) |
 | `gosu` | run a command as another user, from scripts and hooks | [github.com/tianon/gosu](https://github.com/tianon/gosu) |
 | `gotemplate` | render text and config files from templates with a YAML/JSON context | [github.com/coveooss/gotemplate](https://github.com/coveooss/gotemplate) |

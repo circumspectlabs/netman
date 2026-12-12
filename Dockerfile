@@ -200,6 +200,7 @@ RUN apk add --no-cache                          \
         clang22-libs                            \
         clang22-static                          \
         cmake                                   \
+        gcompat                                 \
         git                                     \
         make                                    \
         rust                                    \
@@ -214,22 +215,14 @@ RUN apk add --no-cache                          \
             'exit 0'                            \
             > /usr/local/bin/pack;              \
     fi )                                     && \
-    chmod +x /usr/local/bin/pack             && \
-    rustup-init -y
-
-ENV PATH=/root/.cargo/bin:$PATH
-ENV RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none"
-
-RUN rustup toolchain install nightly         && \
-    rustup component add rust-src               \
-        --toolchain nightly
+    chmod +x /usr/local/bin/pack
 
 ARG WSTUNNEL_VERSION=11.1.0
 
-RUN cd /tmp                                  && \
+RUN set -x; cd /tmp                                  && \
     git clone --depth 1 --branch v${WSTUNNEL_VERSION} https://github.com/erebe/wstunnel && \
     cd wstunnel                              && \
-    cargo +nightly build --features=jemalloc    \
+    cargo build --features=jemalloc             \
         --profile=release --bins             && \
     strip -g -S -d --strip-debug                \
         ./target/release/wstunnel            && \
@@ -256,6 +249,7 @@ RUN apk add --no-cache                          \
         dante-server                            \
         file                                    \
         findutils                               \
+        gcompat                                 \
         git                                     \
         git-lfs                                 \
         gnupg                                   \
